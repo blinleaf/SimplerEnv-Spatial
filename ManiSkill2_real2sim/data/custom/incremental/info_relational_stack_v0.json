@@ -1,0 +1,26 @@
+{
+  "baked_green_cube_3cm": {
+    "bbox": {
+      "min": [-0.015, -0.015, -0.015],
+      "max": [0.015, 0.015, 0.015]
+    },
+    "scales": [1.0],
+    "density": 1000
+  },
+  "baked_yellow_cube_3cm": {
+    "bbox": {
+      "min": [-0.015, -0.015, -0.015],
+      "max": [0.015, 0.015, 0.015]
+    },
+    "scales": [1.0],
+    "density": 1000
+  },
+  "bridge_plate_objaverse_larger": {
+    "bbox": {
+      "min": [-0.055, -0.055, -0.003],
+      "max": [0.055, 0.055, 0.003]
+    },
+    "scales": [1.0],
+    "density": 1000
+  }
+}

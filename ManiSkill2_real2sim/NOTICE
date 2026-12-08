@@ -1,0 +1,7 @@
+SimplerEnv-Spatial ManiSkill2_real2sim
+Copyright 2026 SpaVLA Authors
+
+This directory is derived from and includes software developed by:
+- ManiSkill2 (https://github.com/haosulab/ManiSkill2), licensed under the Apache License, Version 2.0.
+- ManiSkill2_real2sim (https://github.com/simpler-env/ManiSkill2_real2sim), licensed under the Apache License, Version 2.0.
+- my_maniskill (https://github.com/YangS03/my_maniskill), licensed under the Apache License, Version 2.0.
