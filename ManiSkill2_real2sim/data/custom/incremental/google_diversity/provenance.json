@@ -1,0 +1,31 @@
+{
+  "source": "https://github.com/YangS03/my_maniskill",
+  "source_commit": "be7be5206790f1d81e1cc4f5f38b8190bd056417",
+  "license_status": "review_required_before_redistribution",
+  "files": [
+    {
+      "path": "models/custom_lemon/Image_9.jpg",
+      "sha256": "ebb11bc3a8bf2405a5b6ab6e2056102f60b596ade21e90a5abdee98a4bd35050"
+    },
+    {
+      "path": "models/custom_lemon/collision.obj",
+      "sha256": "ec56b3d4080e72d920de6a2353dc83315f24303fe04e2cf025b3396d9a3c0af0"
+    },
+    {
+      "path": "models/custom_lemon/textured.dae",
+      "sha256": "3a5846ce39b3a13045f60b068424ff904557c15e2967b5faa78420746845e243"
+    },
+    {
+      "path": "models/custom_pear/Image_15.jpg",
+      "sha256": "e8561a81ca41683ede6a88897b8e8ac3d38c2a017fe696dd991e36a27eafba9a"
+    },
+    {
+      "path": "models/custom_pear/collision.obj",
+      "sha256": "d40785ab1419eeb5ded76c8b2e51a16d65752e4060b0c08887752f64c8be8ed3"
+    },
+    {
+      "path": "models/custom_pear/textured.dae",
+      "sha256": "8d41a329c0ceaf920c21ba21a950c087b7f7c294fd8ae4a7e65cc61c06b1d563"
+    }
+  ]
+}
