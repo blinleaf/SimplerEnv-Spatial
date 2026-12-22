@@ -4,7 +4,7 @@
 
 [安装](#setup) · [策略接口](#policy) · [运行评测](#evaluate) · [计分](#score)
 
-SimplerEnv-Spatial 评测机器人能否按空间指令完成操作。你的策略每步接收一张 RGB 图像和一条指令，返回一个动作。评测使用仿真中的 Google Robot，接入自己的策略无需下载其他模型的权重。
+我们基于 SimplerEnv 为 [SpaVLA](https://blinleaf.github.io/spavla/) 设计了 20 个闭环任务，评测空间指代与推理能力。
 
 | 任务组 | 数量 | 机器人要做什么 |
 | --- | ---: | --- |

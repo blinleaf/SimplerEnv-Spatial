@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 [Setup](#setup) · [Policy interface](#policy) · [Evaluation](#evaluate) · [Scoring](#score)
 
-SimplerEnv-Spatial evaluates how well a robot policy follows spatial instructions. Your policy receives an RGB image and an instruction, then returns one action per simulator step. The benchmark runs on a simulated Google Robot. You can evaluate your own policy without downloading any model weights from this project.
+We built this benchmark on SimplerEnv for [SpaVLA](https://blinleaf.github.io/spavla/) to test spatial referring and reasoning in 20 closed-loop tasks.
 
 | Suite | Tasks | What the robot must do |
 | --- | ---: | --- |
