@@ -1,19 +1,10 @@
 #!/usr/bin/env python3
-"""Score SimplerEnv-Spatial (Google Robot, 20 tasks) from vla-evaluation-harness results.
-
-Reads every ``*_aggregate.json`` under the given result directories (one per task and seed, written by
-``vla_eval run`` / ``vla_eval merge``), checks that each task has 24 episodes for each seed, and prints
-per-task success, Spatial Referring (SRef), Spatial Reasoning (SRsn) and their average (Avg). A task score
-is its success rate over all its episodes; a suite score is the unweighted mean over its tasks.
-
-    python tools/score_simplerenv_spatial.py results/simplerenv_spatial/google20/seed-* [--json out.json]
-"""
+"""Compute success rates from SimplerEnv-Spatial episode records."""
 import argparse
 from collections import defaultdict
 import json
 from pathlib import Path
 import statistics
-import sys
 
 SREF = ('move_ordinal', 'move_ordinal_lemon_pepsi_real_overlay__vm24', 'pick_ordinal',
         'pick_distance_pear_sponge_sim_background_1__va24', 'pick_distance_rank_pear__va24',
@@ -27,59 +18,92 @@ EPISODES = 24
 
 
 def episode_success(episode):
-    metrics = episode.get('metrics') or {}
-    value = metrics.get('success', episode.get('success'))
-    return bool(value) and not episode.get('failure_reason')
+    if episode.get("failure_reason"):
+        return False
+    value = (episode.get("metrics") or {}).get("success", episode.get("success"))
+    if type(value) is not bool:
+        raise ValueError("Missing or invalid boolean success flag")
+    if "success" in episode and episode["success"] is not value:
+        raise ValueError("Inconsistent success flags")
+    return value
 
 
 def load(dirs):
-    runs = defaultdict(dict)  # task -> seed -> [successes by episode id]
-    for d in dirs:
-        for path in sorted(Path(d).rglob('*_aggregate.json')):
-            agg = json.loads(path.read_text())
-            config = agg.get('config') or {}
-            task = config.get('subname')
-            seed = (config.get('params') or {}).get('seed', agg.get('seed'))
-            if task not in SREF+SRSN:
-                continue
-            episodes = [e for t in agg.get('tasks', []) for e in t.get('episodes', [])]
-            by_id = {int(e['episode_id']): episode_success(e) for e in episodes}
-            if seed in runs[task]:
-                runs[task][seed].update(by_id)  # shards of one run
-            else:
-                runs[task][seed] = by_id
+    runs = defaultdict(dict)
+    policies = set()
+    for folder in dirs:
+        paths = sorted(Path(folder).rglob("*_aggregate.json"))
+        if not paths:
+            raise ValueError(f"No task records in {folder}")
+        for path in paths:
+            data = json.loads(path.read_text())
+            cfg = data["config"]
+            task = cfg["subname"]
+            seed = cfg.get("params", {}).get("seed", cfg.get("seed"))
+            if task not in SREF + SRSN or seed not in SEEDS or cfg.get("seed", seed) != seed:
+                raise ValueError(f"Unexpected task or seed in {path}")
+            if cfg.get("max_episode_steps", 120) != 120:
+                raise ValueError(f"Cannot score a changed episode horizon: {path}")
+            policies.add(cfg.get("policy"))
+            if len(policies) > 1:
+                raise ValueError("Different policies in the same result set")
+            ids = runs[task].setdefault(seed, {})
+            for batch in data["tasks"]:
+                for episode in batch["episodes"]:
+                    idx = episode["episode_id"]
+                    if type(idx) is not int or not 0 <= idx < EPISODES:
+                        raise ValueError(f"Invalid episode ID in {path}")
+                    if idx in ids:
+                        raise ValueError(f"Duplicate {task}, seed {seed}, episode {idx}")
+                    if episode.get("seed", seed + idx) != seed + idx:
+                        raise ValueError(f"Unexpected episode seed in {path}")
+                    ids[idx] = episode_success(episode)
     return runs
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('dirs', nargs='+', help='harness output directories')
-    p.add_argument('--json', type=Path, help='also write the scores to this file')
-    p.add_argument('--allow-incomplete', action='store_true', help='score whatever is present')
-    args = p.parse_args()
-    runs = load(args.dirs)
-    problems = []
-    for task in SREF+SRSN:
+def score(runs, allow_incomplete=False):
+    missing, rates = [], {}
+    for task in SREF + SRSN:
+        results = []
         for seed in SEEDS:
-            got = runs.get(task, {}).get(seed, {})
-            if sorted(got) != list(range(EPISODES)):
-                problems.append(f'{task} seed {seed}: {len(got)}/{EPISODES} episodes')
-    if problems and not args.allow_incomplete:
-        sys.exit('Incomplete results (use --allow-incomplete to score anyway):\n  ' + '\n  '.join(problems))
-    rates = {}
-    print(f"{'suite':5s} {'task':52s} {'success':>9s}")
-    for suite, tasks in (('SRef', SREF), ('SRsn', SRSN)):
+            records = runs.get(task, {}).get(seed, {})
+            if len(records) != EPISODES:
+                missing.append(f"{task} seed {seed}: {len(records)}/{EPISODES} episodes")
+            results.extend(records.values())
+        if not results:
+            raise ValueError(f"No trials for {task}")
+        rates[task] = sum(results) / len(results)
+    if missing and not allow_incomplete:
+        raise ValueError("Incomplete results:\n" + "\n".join(missing))
+    return {
+        "SRef": statistics.mean(rates[t] for t in SREF),
+        "SRsn": statistics.mean(rates[t] for t in SRSN),
+        "Avg": statistics.mean(rates.values()),
+        "tasks": rates,
+        "incomplete": missing,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dirs", nargs="+", type=Path)
+    parser.add_argument("--json", type=Path, help="Save the score report")
+    parser.add_argument("--allow-incomplete", action="store_true", help="Preview full-length trials for all tasks")
+    args = parser.parse_args()
+    try:
+        runs = load(args.dirs)
+        report = score(runs, args.allow_incomplete)
+    except (OSError, KeyError, ValueError, TypeError) as error:
+        parser.error(str(error))
+    for name, tasks in (("SRef", SREF), ("SRsn", SRSN)):
         for task in tasks:
-            values = [v for seed in SEEDS for v in runs.get(task, {}).get(seed, {}).values()]
-            rates[task] = sum(values)/len(values) if values else float('nan')
-            print(f"{suite:5s} {task:52s} {sum(values):3d}/{len(values):<3d} {rates[task]*100:6.1f}")
-    sref = statistics.mean(rates[t] for t in SREF)
-    srsn = statistics.mean(rates[t] for t in SRSN)
-    avg = statistics.mean(rates.values())
-    print(f'\nSRef {sref*100:.2f}  SRsn {srsn*100:.2f}  Avg {avg*100:.2f}' + ('  (INCOMPLETE)' if problems else ''))
+            values = [v for group in runs[task].values() for v in group.values()]
+            print(f"{name:5s} {task:52s} {sum(values):3d}/{len(values):<3d} {report['tasks'][task]*100:6.1f}")
+    label = "INCOMPLETE  " if report["incomplete"] else ""
+    print(label + "  ".join(f"{k} {100 * report[k]:.2f}" for k in ("SRef", "SRsn", "Avg")))
     if args.json:
-        args.json.write_text(json.dumps(dict(SRef=sref, SRsn=srsn, Avg=avg, tasks=rates, incomplete=problems), indent=2)+'\n')
+        args.json.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

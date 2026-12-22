@@ -1,143 +1,93 @@
 # SimplerEnv-Spatial
 
-[![Project Page](https://img.shields.io/badge/Project-Page-0b6e4f)](https://blinleaf.github.io/spavla/)
-[![Paper](https://img.shields.io/badge/Paper-SpaVLA-004c4c)](https://blinleaf.github.io/spavla/)
-[![Code](https://img.shields.io/badge/Code-SpaVLA-24292e)](https://github.com/blinleaf/SpaVLA)
-[![Dataset](https://img.shields.io/badge/Dataset-ManiSpatial--565K-f59e0b)](https://huggingface.co/datasets/binwang02/ManiSpatial-565K)
+English · [简体中文](README.zh-CN.md)
 
-Official evaluation benchmark for **SimplerEnv-Spatial** from the paper *SpaVLA: From Explicit 3D Spatial Understanding to Robotic Manipulation*.
+[Setup](#setup) · [Policy interface](#policy) · [Evaluation](#evaluate) · [Scoring](#score)
 
-SimplerEnv-Spatial evaluates whether a vision-language-action (VLA) model's 3D spatial understanding translates into manipulation success. It comprises **20 Google Robot manipulation tasks** (10 **Spatial Referring** and 10 **Spatial Reasoning**), with **72 episodes per task** (**1,440 episodes total**).
+SimplerEnv-Spatial evaluates how well a robot policy follows spatial instructions. Your policy receives an RGB image and an instruction, then returns one action per simulator step. The benchmark runs on a simulated Google Robot. You can evaluate your own policy without downloading any model weights from this project.
 
----
+| Suite | Tasks | What the robot must do |
+| --- | ---: | --- |
+| Spatial referring (SRef) | 10 | Select the intended object by order, distance or relative position. |
+| Spatial reasoning (SRsn) | 10 | Interpret a viewpoint, direction or metric offset to plan a motion. |
 
-## Benchmark Overview
+<a id="setup"></a>
+## Install and check the simulator
 
-- **Spatial Referring (`SRef`, 10 tasks)**: Disambiguates identical or similar objects using ordinal order (`move_ordinal`, `pick_ordinal`, `open_ordinal_drawer`), relative distance (`pick_distance_*`), and spatial relations (`pick_relative_cubes`, `move_ordinal_vegetables`).
-- **Spatial Reasoning (`SRsn`, 10 tasks)**: Requires viewpoint-dependent frames, camera rotation, metric distance offsets, or compass directions (`pick_camera_rotation`, `move_direction_metric`, `pick_direction_metric`, `pick_viewpoint_*`, `pick_metric_*`, `move_compass_*`).
-
-### Official Leaderboard (20 Tasks, 1,440 Episodes)
-
-| Model | Spatial Referring (SRef) | Spatial Reasoning (SRsn) | Overall Avg. |
-| :--- | :---: | :---: | :---: |
-| OpenVLA-7B | 20.0 | 18.8 | 19.4 |
-| SpatialVLA-4B | 21.2 | 19.0 | 20.1 |
-| Magma-8B | 18.5 | 19.6 | 19.1 |
-| $\pi_{0.5}$ | 21.2 | 26.8 | 24.0 |
-| InstructVLA | 27.6 | 28.2 | 27.9 |
-| InternVLA-M1 | 38.1 | 36.4 | 37.3 |
-| **SpaVLA (Ours)** | **68.3** | **62.9** | **65.6** |
-
----
-
-## Installation
+Use Linux with Python 3.10, GPU rendering and a working Vulkan driver. From the SimplerEnv-Spatial repository root, run the following once.
 
 ```bash
-git clone https://github.com/blinleaf/SimplerEnv-Spatial.git
-cd SimplerEnv-Spatial
-
-# Create or activate your Python >= 3.10 environment with SAPIEN & PyTorch installed
-pip install -e ./ManiSkill2_real2sim
-pip install -e . --no-deps
+bash run.sh setup
 ```
 
-If you relocate the `ManiSkill2_real2sim/data` asset directory, export `MS2_REAL2SIM_ASSET_DIR=/path/to/ManiSkill2_real2sim/data` before running evaluations.
-
----
-
-## Quick Start & Evaluation
-
-### 1. Smoke Test (Dummy Policy across All 20 Tasks)
+Setup creates `.venv`, installs the simulator and verifies 11 camera overlays. Missing overlays are downloaded from [ManiSkill2_real2sim](https://github.com/simpler-env/ManiSkill2_real2sim/tree/ef7a4d4fdf4b69f2c2154db5b15b9ac8dfe10682/data/real_inpainting). For an existing simulator environment, export `SIMPLER_PYTHON` to its Python executable and skip setup. Use `MS2_REAL2SIM_ASSET_DIR` to override the default `ManiSkill2_real2sim/data` directory.
 
 ```bash
-python scripts/eval_simplerenv_spatial.py \
-  --config configs/simplerenv_spatial/google20_smoke.yaml \
-  --policy simpler_env.policies.dummy_policy:DummyPolicy \
-  --out-dir results/smoke \
-  --max-steps 2 \
-  --max-episodes 1
+bash run.sh smoke
 ```
 
-### 2. Full Evaluation (1,440 Episodes)
+The [example policy](examples/zero_policy.py) holds the arm still. Each task runs for at most two steps. Look for `20 tasks checked`. This checks rendering, observations and action delivery.
 
-Run each full evaluation configuration, then aggregate the results.
+<a id="policy"></a>
+## Connect your policy
 
-```bash
-i=0
-for config in configs/simplerenv_spatial/google20_*[0-9].yaml; do
-  i=$((i+1))
-  python scripts/eval_simplerenv_spatial.py \
-    --config "$config" \
-    --policy your_module:YourPolicyClass \
-    --out-dir "results/simplerenv_spatial/run-$i"
-done
-
-python scripts/score_simplerenv_spatial.py results/simplerenv_spatial/run-* --json results/simplerenv_spatial/summary.json
-```
-
-`score_simplerenv_spatial.py` computes the unweighted mean across the 10 `SRef` tasks, the unweighted mean across the 10 `SRsn` tasks, and their overall average (`Avg`).
-
----
-
-## Protocol & Success Criteria
-
-The frozen YAML configs under `configs/simplerenv_spatial/` enforce the exact evaluation protocol:
-- **Horizon & Early Stop**: `max_episode_steps: 120`, `success_mode: early_stop` (episode terminates as success on the first step where the task predicate holds).
-- **Sticky Gripper**: Google Robot uses `sticky` (15-step hold on state transitions > 0.5).
-- **Deterministic Episodes**: Each configuration specifies the episode sources and perturbations.
-- **Instruction Sync**: Language instructions are queried from the environment at reset and on every step.
-- **Task Success Predicates**:
-  - **Pick**: Target object lifted by at least `1 cm` above its resting surface without lifting distractor objects.
-  - **Move**: Source object displaced by at least `5 cm`, placed within `10 cm` of the target destination, and at least `1 cm` closer to the target than alternative candidates.
-  - **Open Drawer**: Target ordinal drawer opened by at least `15 cm` while all other drawers move by at most `3 cm`.
-
----
-
-## Implementing a Custom Policy
-
-Any policy class passed via `--policy module:ClassName` only needs two methods:
+Create `my_policy.py` in the repository root, or use an importable module on `PYTHONPATH`. This minimal adapter runs as written. Replace the return value with one action from your model. For a chunked policy, buffer the remaining actions in the adapter and clear them on every reset.
 
 ```python
-class CustomPolicy:
-    def reset(self, task_description: str) -> None:
-        ...
+import numpy as np
 
-    def step(self, image: np.ndarray, task_description: str) -> np.ndarray:
-        # Return 7-DoF action [dx, dy, dz, rx, ry, rz, gripper_openness]
-        # (or SimplerEnv's (raw_action, action_dict) tuple)
-        ...
+class Policy:
+    def reset(self, instruction):
+        self.instruction = instruction
+
+    def step(self, image, instruction):
+        return np.array([0, 0, 0, 0, 0, 0, 1], dtype=np.float32)
 ```
 
----
+Use `reset(instruction)` to clear policy state at the start of each episode. At each step, `image` is an RGB `uint8` array of shape `[512, 640, 3]` and `instruction` is the current English command. Return seven finite numbers in this order.
 
-## 20-Task Breakdown
+| Values | Meaning |
+| --- | --- |
+| `dx, dy, dz` | End-effector displacement in metres along the robot base axes. |
+| `rx, ry, rz` | Rotation vector about the end effector, expressed in base axes. Its magnitude is the angle in radians. |
+| `gripper` | Use `0` for closed or `1` for open. The adapter interprets values above `0.5` as open. |
 
-| Suite | Task Subname | Environment ID |
-| :--- | :--- | :--- |
-| `SRef` | `move_ordinal` | `IncrementalFractalQA21MovePhysicalCal-v2` |
-| `SRef` | `move_ordinal_lemon_pepsi_real_overlay__vm24` | `IncrementalGoogleDiversityVMVA24-v2` |
-| `SRef` | `pick_ordinal` | `IncrementalFractalQA21Pick-v2` |
-| `SRef` | `pick_distance_pear_sponge_sim_background_1__va24` | `IncrementalGoogleDiversityVMVA24-v2` |
-| `SRef` | `pick_distance_rank_pear__va24` | `IncrementalGoogleCompactQA21VMVA24-v2` |
-| `SRef` | `move_ordinal_pear_sponge_sim_background_1__va24` | `IncrementalGoogleDiversityVMVA24-v2` |
-| `SRef` | `pick_ordinal_lemon_pepsi__va24` | `IncrementalGoogleDiversityVMVA24-v2` |
-| `SRef` | `move_ordinal_vegetables` | `IncrementalFractalQA21ObjectsMove-v1` |
-| `SRef` | `pick_relative_cubes` | `IncrementalFractalQA21ObjectsPick-v1` |
-| `SRef` | `open_ordinal_drawer` | `IncrementalGoogleOpenOrdinalDrawer-v0` |
-| `SRsn` | `pick_camera_rotation` | `IncrementalFractalQA21Pick-v2` |
-| `SRsn` | `move_direction_metric` | `IncrementalFractalQA21Move-v2` |
-| `SRsn` | `pick_direction_metric` | `IncrementalFractalQA21Pick-v2` |
-| `SRsn` | `move_direction_metric_fruits` | `IncrementalFractalQA21ObjectsMove-v1` |
-| `SRsn` | `pick_viewpoint_pear__va24` | `IncrementalGoogleCompactQA21VMVA24-v2` |
-| `SRsn` | `pick_viewpoint_lemon__va24` | `IncrementalGoogleCompactQA21VMVA24-v3` |
-| `SRsn` | `pick_metric_pear__va24` | `IncrementalGoogleCompactQA21VMVA24-v2` |
-| `SRsn` | `move_compass_lemon__va24` | `IncrementalGoogleCompactQA21VMVA24-v2` |
-| `SRsn` | `pick_direction_metric_pear__va24` | `IncrementalGoogleCompactQA21VMVA24-v2` |
-| `SRsn` | `move_compass_apple__va24` | `IncrementalGoogleCompactQA21VMVA24-v2` |
+Return absolute gripper openness. The first value sets the reference. When the gripper changes state, the controller holds the command for 15 steps. During a hold, new values update the reference without queuing a command.
 
----
+```bash
+bash run.sh smoke my_policy:Policy
+```
 
-## License & Acknowledgements
+The argument is `module:ClassName`. Install your policy's dependencies in the evaluation environment or call a separately hosted model from `step`. To pass constructor arguments, append `--policy-kwargs '{"checkpoint":"./weights"}'` if your class accepts `checkpoint`.
 
-- The benchmark harness, configs, and `simpler_env` scripts are licensed under the **MIT License** (`LICENSE`), built upon [SimplerEnv](https://github.com/simpler-env/SimplerEnv).
-- `ManiSkill2_real2sim/` is licensed under the **Apache License 2.0** (`ManiSkill2_real2sim/LICENSE` and `ManiSkill2_real2sim/NOTICE`), derived from [ManiSkill2](https://github.com/haosulab/ManiSkill2), [ManiSkill2_real2sim](https://github.com/simpler-env/ManiSkill2_real2sim), and [my_maniskill](https://github.com/YangS03/my_maniskill).
+To select a GPU for rendering, append `--renderer-device cuda:0` to a policy command.
+
+<a id="evaluate"></a>
+## Evaluate your policy
+
+Preview your policy with three full episodes per task, 60 in total.
+
+```bash
+bash run.sh eval-60 my_policy:Policy
+```
+
+The full evaluation runs 72 episodes on each of the 20 tasks, for a total of 1,440 episodes.
+
+```bash
+bash run.sh eval my_policy:Policy
+```
+
+Each episode starts from the configured robot pose and ends on success or after at most 120 simulator steps. Reaching the step limit without success counts as a failure. A policy exception stops the run and leaves a log in its output directory.
+
+<a id="score"></a>
+## Read the scores
+
+A full run writes `summary.json` and per-task records under `results/eval-XXXXXXXX/`. To rescore saved results, use the directory printed at startup.
+
+```bash
+bash run.sh score results/eval-XXXXXXXX
+```
+
+The scorer checks all 1,440 episode IDs for completeness and uniqueness. Each task score is the success rate over 72 trials. `SRef` and `SRsn` each average ten task scores. `Avg` averages all 20. The terminal displays percentages and JSON stores fractions.
+
+For a model-specific integration, see the [SpaVLA example](https://blinleaf.github.io/spavla/docs/#en-model-evaluation). The benchmark code uses the [MIT license](LICENSE). The simulator includes its own [license](ManiSkill2_real2sim/LICENSE) and [notices](ManiSkill2_real2sim/NOTICE).

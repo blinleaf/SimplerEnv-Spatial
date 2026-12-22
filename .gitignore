@@ -32,3 +32,10 @@ test_dummy_policy_output/
 .vscode
 
 imgui.ini
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.log
+ManiSkill2_real2sim/data/real_inpainting/
+*.glb.nonconvex.stl

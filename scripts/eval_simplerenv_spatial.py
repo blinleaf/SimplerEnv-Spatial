@@ -1,22 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone evaluation runner for SimplerEnv-Spatial (Google Robot, 20 tasks).
-
-Runs the frozen 20-task SimplerEnv-Spatial configs without external harness dependencies,
-preserving the exact evaluation protocol:
-  - 120 max episode steps
-  - early_stop on first success
-  - sticky-15 gripper state machine for Google Robot
-  - deterministic per-episode seeding (seed + episode_idx)
-  - per-step language instruction synchronization
-  - outputs *_aggregate.json compatible with scripts/score_simplerenv_spatial.py
-
-Example (smoke test with DummyPolicy):
-    python scripts/eval_simplerenv_spatial.py \
-        --config configs/simplerenv_spatial/google20_smoke.yaml \
-        --policy simpler_env.policies.dummy_policy:DummyPolicy \
-        --out-dir results/smoke \
-        --max-steps 2
-"""
+"""Run one frozen SimplerEnv-Spatial configuration with an RGB policy."""
 
 from __future__ import annotations
 
@@ -41,7 +24,8 @@ class StickyGripper:
 
     Converts absolute gripper openness (1.0 = open, 0.0 = closed) into the
     relative close-positive command expected by Google Robot controllers,
-    holding any state transition (> 0.5) for 15 consecutive control steps.
+    using the first value as a reference. Each change while idle starts a
+    15-step hold. Inputs during a hold update the reference without queuing.
     """
 
     def __init__(self, num_repeat: int = 15) -> None:
@@ -97,12 +81,22 @@ def format_env_action(
 ) -> np.ndarray:
     """Normalize policy output (7-DoF array or SimplerEnv (raw, action_dict)) to env vector."""
     if isinstance(policy_output, tuple) and len(policy_output) == 2 and isinstance(policy_output[1], dict):
-        _, act_dict = policy_output
+        raw, act_dict = policy_output
         pos = np.asarray(act_dict["world_vector"], dtype=np.float64).reshape(3)
         rot = np.asarray(act_dict["rot_axangle"], dtype=np.float64).reshape(3)
-        g_raw = float(np.asarray(act_dict["gripper"]).reshape(-1)[0])
+        g_raw = float(np.asarray(act_dict["gripper"]).item())
+        if not np.isfinite(g_raw):
+            raise ValueError("Non-finite gripper command")
         if gripper_mode == "sticky":
-            # SimplerEnv policy dicts use +1 (open) / -1 (closed); map to [0, 1] openness.
+            # Google Robot policies may already emit relative commands.
+            if g_raw not in (-1.0, 1.0) or (
+                isinstance(raw, dict) and "gripper_closedness_action" in raw
+            ):
+                raise ValueError(
+                    "Expected signed absolute gripper state in action_dict. "
+                    "Return a 7D action with absolute openness (0 closed, 1 open) "
+                    "before converting to relative commands or applying a hold."
+                )
             opened = 1.0 if g_raw > 0.0 else 0.0
             gripper = sticky.step(opened)
         else:
@@ -110,6 +104,8 @@ def format_env_action(
         return np.concatenate([pos, rot, [gripper]])
 
     vec = np.asarray(policy_output, dtype=np.float64).reshape(-1)
+    if not np.isfinite(vec).all():
+        raise ValueError("Non-finite policy command")
     if vec.shape[0] != 7:
         raise ValueError(f"Expected 7-DoF action vector, got shape {vec.shape}")
     pos = vec[:3]
@@ -125,13 +121,6 @@ def format_env_action(
     return np.concatenate([pos, rot, [gripper]])
 
 
-def call_policy_step(policy: Any, image: np.ndarray, instruction: str, obs: dict, env: Any) -> Any:
-    try:
-        return policy.step(image, instruction, obs=obs, env=env)
-    except TypeError:
-        return policy.step(image, instruction)
-
-
 def run_task(
     task_cfg: dict[str, Any],
     policy: Any,
@@ -139,6 +128,7 @@ def run_task(
     max_steps_override: int | None = None,
     max_episodes_override: int | None = None,
     renderer_device: str | None = None,
+    policy_id: str | None = None,
 ) -> Path:
     params = task_cfg["params"]
     subname = task_cfg["subname"]
@@ -168,7 +158,7 @@ def run_task(
     if params.get("scene_name"):
         make_kwargs["scene_name"] = params["scene_name"]
     if renderer_device:
-        make_kwargs["renderer_kwargs"] = {"device": renderer_device}
+        make_kwargs["renderer_kwargs"] = {**(make_kwargs.get("renderer_kwargs") or {}), "device": renderer_device}
 
     episodes_out: list[dict[str, Any]] = []
     sticky = StickyGripper(num_repeat=15)
@@ -181,9 +171,18 @@ def run_task(
 
         env = gym.make(params["env_name"], **make_kwargs)
         try:
-            obs, _ = env.reset(seed=ep_seed, options={"obj_init_options": {"episode_id": ep_idx}})
+            options = {
+                "robot_init_options": {
+                    "init_xy": [init_cfg.get("robot_x", [0])[0], init_cfg.get("robot_y", [0])[0]],
+                    "init_rot_quat": init_cfg.get("robot_rot_quat", [0, 0, 0, 1]),
+                },
+                "obj_init_options": {"episode_id": ep_idx},
+            }
+            obs, _ = env.reset(seed=ep_seed, options=options)
             instruction = get_instruction(env)
-            if hasattr(policy, "reset"):
+            if hasattr(policy, "reset_with_seed"):
+                policy.reset_with_seed(instruction, ep_seed)
+            else:
                 policy.reset(instruction)
 
             ep_success = False
@@ -191,8 +190,11 @@ def run_task(
             for _ in range(max_steps):
                 instruction = get_instruction(env)
                 image = get_image_from_maniskill2_obs_dict(env, obs)
-                policy_out = call_policy_step(policy, image, instruction, obs, env)
+                policy_out = policy.step(image, instruction)
                 env_action = format_env_action(policy_out, gripper_mode=gripper_mode, sticky=sticky)
+                env_action = env_action.astype(np.float32, copy=False)
+                if not np.isfinite(env_action).all():
+                    raise ValueError(f"Non-finite action in {subname}, episode {ep_idx}")
                 obs, _, terminated, truncated, info = env.step(env_action)
                 steps_run += 1
 
@@ -218,6 +220,9 @@ def run_task(
     agg_payload = {
         "config": {
             "subname": subname,
+            "policy": policy_id,
+            "max_episode_steps": max_steps,
+            "episode_limit": max_episodes_override,
             "seed": seed,
             "env_name": params["env_name"],
             "params": {"seed": seed},
@@ -245,10 +250,14 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = yaml.safe_load(Path(args.config).read_text())
+    if any(x is not None and x < 1 for x in (args.max_episodes, args.max_steps)):
+        parser.error("Episode and step limits must be positive")
     policy_kwargs = json.loads(args.policy_kwargs)
     policy = load_policy(args.policy, policy_kwargs=policy_kwargs)
     out_dir = Path(args.out_dir)
 
+    if any(out_dir.glob("*_aggregate.json")):
+        parser.error(f"Use a fresh output directory: {out_dir}")
     for idx, task_cfg in enumerate(cfg["benchmarks"], 1):
         agg = run_task(
             task_cfg,
@@ -257,6 +266,7 @@ def main() -> None:
             max_steps_override=args.max_steps,
             max_episodes_override=args.max_episodes,
             renderer_device=args.renderer_device,
+            policy_id=args.policy,
         )
         print(f"[{idx:02d}/{len(cfg['benchmarks'])}] {task_cfg['subname']} -> {agg}")
 

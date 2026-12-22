@@ -74,9 +74,10 @@ ENVIRONMENT_MAP = {
 def make(task_name, **kwargs):
     """Creates simulated eval environment from task name."""
     assert task_name in ENVIRONMENTS, f"Task {task_name} is not supported. Environments: \n {ENVIRONMENTS}"
-    env_name, env_kwargs = ENVIRONMENT_MAP[task_name]
+    env_name, defaults = ENVIRONMENT_MAP[task_name]
+    env_kwargs = defaults.copy()
     
-    env_kwargs["obs_mode"] = "rgbd",
+    env_kwargs["obs_mode"] = "rgbd"
     env_kwargs["prepackaged_config"] = True
 
     for key, value in kwargs.items():
